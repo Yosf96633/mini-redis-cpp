@@ -6,14 +6,12 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <cerrno>
-#include <cstring>
 #include <iostream>
 
 Server::Server(int port) : port_(port) {}
 
 Server::~Server() {
-    for (auto& [fd, c] : clients_) c->closeFd();
-    clients_.clear();
+    clients_.clear(); // ~Client closes fds
     if (listener_fd_ != -1) close(listener_fd_);
     if (epfd_ != -1) close(epfd_);
 }
@@ -29,6 +27,15 @@ bool Server::addToEpoll(int fd, uint32_t events) {
     ev.events = events;
     ev.data.fd = fd;
     return epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &ev) != -1;
+}
+
+void Server::updateEpollOut(int fd, Client* c) {
+    epoll_event ev{};
+    ev.events = EPOLLIN | (c->hasPendingSend() ? EPOLLOUT : 0);
+    ev.data.fd = fd;
+    if (epoll_ctl(epfd_, EPOLL_CTL_MOD, fd, &ev) == -1) {
+        perror("epoll_ctl MOD");
+    }
 }
 
 bool Server::start() {
@@ -82,8 +89,13 @@ void Server::run() {
 
         for (int i = 0; i < n; ++i) {
             int fd = events[i].data.fd;
-            if (fd == listener_fd_) handleAccept();
-            else handleClient(fd);
+            uint32_t ev = events[i].events;
+
+            if (fd == listener_fd_) {
+                handleAccept();
+            } else {
+                handleClient(fd, ev);
+            }
         }
     }
 }
@@ -114,16 +126,28 @@ void Server::handleAccept() {
     }
 }
 
-void Server::handleClient(int fd) {
+void Server::handleClient(int fd, uint32_t events) {
     auto it = clients_.find(fd);
     if (it == clients_.end()) return;
+    Client* c = it->second.get();
 
-    if (!it->second->onReadable()) {
-        removeClient(fd);
+    bool alive = true;
+
+    if (events & EPOLLIN) {
+        alive = c->onReadable();
     }
+    if (alive && (events & EPOLLOUT)) {
+        alive = c->flushSend();
+    }
+    if (!alive) {
+        removeClient(fd);
+        return;
+    }
+
+    updateEpollOut(fd, c);
 }
 
 void Server::removeClient(int fd) {
     epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr);
-    clients_.erase(fd);   // unique_ptr destructor closes fd
+    clients_.erase(fd); // ~Client closes fd
 }

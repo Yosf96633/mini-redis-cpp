@@ -19,7 +19,8 @@ private:
 
     bool setNonBlocking(int fd);
     bool addToEpoll(int fd, uint32_t events);
+    void updateEpollOut(int fd, Client* c);
     void handleAccept();
-    void handleClient(int fd);
+    void handleClient(int fd, uint32_t events);
     void removeClient(int fd);
 };

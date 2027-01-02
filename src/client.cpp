@@ -1,4 +1,5 @@
 #include "client.hpp"
+#include <sys/socket.h>
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
@@ -6,26 +7,22 @@
 
 Client::Client(int fd) : fd_(fd) {}
 
-Client::~Client() { closeFd(); }
-
-void Client::closeFd() {
-    if (fd_ != -1) {
-        close(fd_);
-        fd_ = -1;
-    }
+Client::~Client() {
+    if (fd_ != -1) close(fd_);
 }
 
-bool Client::sendAll(const char* data, size_t len) {
-    size_t total = 0;
-    while (total < len) {
-        ssize_t n = send(fd_, data + total, len - total, MSG_NOSIGNAL);
+bool Client::flushSend() {
+    while (!send_buf_.empty()) {
+        ssize_t n = send(fd_, send_buf_.data(), send_buf_.size(), MSG_NOSIGNAL);
         if (n < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) return true; // try later (needs EPOLLOUT)
-            if (errno == EINTR) continue;
-            return false;
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                return true;   // kernel buffer full, try later
+            if (errno == EINTR)
+                continue;
+            return false;      // EPIPE, ECONNRESET, etc.
         }
         if (n == 0) return false;
-        total += static_cast<size_t>(n);
+        send_buf_.erase(0, static_cast<size_t>(n));
     }
     return true;
 }
@@ -39,16 +36,16 @@ bool Client::onReadable() {
         std::cout.write(buf, r);
         std::cout << std::endl;
 
-        const char* reply = "GOT IT";
-        return sendAll(reply, std::strlen(reply));
+        send_buf_.append("GOT IT", 6);
+        return flushSend();
     }
     if (r == 0) {
-        std::cout<<fd_<<" closed !"<<std::endl;
-        return false; 
+        std::cout << "Client " << fd_ << " disconnected" << std::endl;
+        return false;
     }
-    return false;                       // clean disconnect
     if (errno == EAGAIN || errno == EWOULDBLOCK) return true;
     if (errno == EINTR) return true;
+
     perror("recv");
     return false;
 }

@@ -1,5 +1,4 @@
 #pragma once
-#include <sys/socket.h>
 #include <string>
 
 class Client {
@@ -8,12 +7,12 @@ public:
     ~Client();
 
     int fd() const { return fd_; }
-    void closeFd();
+    bool hasPendingSend() const { return !send_buf_.empty(); }
 
-    // Returns false when the client should be dropped.
     bool onReadable();
+    bool flushSend();
 
 private:
     int fd_;
-    bool sendAll(const char* data, size_t len);
+    std::string send_buf_;
 };
