@@ -42,7 +42,11 @@ bool Client::onReadable() {
         const char* reply = "GOT IT";
         return sendAll(reply, std::strlen(reply));
     }
-    if (r == 0) return false;                       // clean disconnect
+    if (r == 0) {
+        std::cout<<fd_<<" closed !"<<std::endl;
+        return false; 
+    }
+    return false;                       // clean disconnect
     if (errno == EAGAIN || errno == EWOULDBLOCK) return true;
     if (errno == EINTR) return true;
     perror("recv");
